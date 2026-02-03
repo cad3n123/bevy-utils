@@ -1,5 +1,10 @@
+#[doc(hidden)]
+pub use pastey;
+
 pub mod debug;
 pub mod macros;
+pub mod systems;
+pub mod traits;
 
 use bevy::app::Plugin;
 

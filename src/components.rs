@@ -2,18 +2,18 @@ use std::marker::PhantomData;
 
 use bevy::ecs::{component::Component, entity::Entity};
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 #[relationship(relationship_target = ContainerEntities<C>)]
-pub struct Container<C: Component> {
+pub struct Container<C: Send + Sync + 'static> {
     #[relationship]
-    parent: Entity,
+    container: Entity,
     _phantom: PhantomData<C>,
 }
 
-#[derive(Component)]
+#[derive(Component, Default)]
 #[relationship_target(relationship = Container<C>, linked_spawn)]
-pub struct ContainerEntities<C: Component> {
+pub struct ContainerEntities<C: Send + Sync + 'static> {
     #[relationship]
-    children: Vec<Entity>,
+    entities: Vec<Entity>,
     _phantom: PhantomData<C>,
 }

@@ -5,6 +5,7 @@ pub mod debug;
 pub mod macros;
 pub mod systems;
 pub mod traits;
+pub mod components;
 
 use bevy::app::Plugin;
 

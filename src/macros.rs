@@ -64,15 +64,17 @@ macro_rules! setup_states {
     // ========================================================================
     ($vis:vis $name:ident { $($input:tt)* }) => {
         $crate::setup_states!(@parsing
+            // Context
             vis: [$vis]
             name: [$name]
             // Accumulators
             enum_out: []
             struct_out: []
             cleanup_out: []
-            curr_e_attrs: []
-            curr_s_attrs: []
-            // Input
+            // Attribute Buffers
+            shared_attrs: []     // Goes to Enum AND Struct (e.g. docs, cfg)
+            enum_only_attrs: []  // Goes to Enum ONLY (e.g. #[default])
+            // Input Stream
             input: [$($input)*]
         );
     };
@@ -81,26 +83,34 @@ macro_rules! setup_states {
     // 2. ATTRIBUTE MUNCHING
     // ========================================================================
 
-    // Case A: #[default] -> Enum Only (Skip Struct)
-    (@parsing vis:[$($v:tt)*] name:[$($n:tt)*] enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     curr_e_attrs:[$($ea:tt)*] curr_s_attrs:[$($sa:tt)*]
+    // Case: Catch #[default] -> Save to enum_only_attrs
+    (@parsing
+     vis:[$($v:tt)*] name:[$($n:tt)*]
+     enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
      input: [ #[default] $($rest:tt)* ]
     ) => {
-        $crate::setup_states!(@parsing vis:[$($v)*] name:[$($n)*] enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
-            curr_e_attrs:[$($ea)* #[default]]
-            curr_s_attrs:[$($sa)*]
+        $crate::setup_states!(@parsing
+            vis:[$($v)*] name:[$($n)*]
+            enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
+            shared_attrs:[$($sa)*]
+            enum_only_attrs:[$($ea)* #[default]] // <--- Only added here
             input: [$($rest)*]
         );
     };
 
-    // Case B: Other Attributes -> Both Enum and Struct
-    (@parsing vis:[$($v:tt)*] name:[$($n:tt)*] enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     curr_e_attrs:[$($ea:tt)*] curr_s_attrs:[$($sa:tt)*]
+    // Case: Catch other attributes -> Save to shared_attrs
+    (@parsing
+     vis:[$($v:tt)*] name:[$($n:tt)*]
+     enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
      input: [ #[$meta:meta] $($rest:tt)* ]
     ) => {
-        $crate::setup_states!(@parsing vis:[$($v)*] name:[$($n)*] enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
-            curr_e_attrs:[$($ea)* #[$meta]]
-            curr_s_attrs:[$($sa)* #[$meta]]
+        $crate::setup_states!(@parsing
+            vis:[$($v)*] name:[$($n)*]
+            enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
+            shared_attrs:[$($sa)* #[$meta]] // <--- Added here
+            enum_only_attrs:[$($ea)*]
             input: [$($rest)*]
         );
     };
@@ -109,142 +119,120 @@ macro_rules! setup_states {
     // 3. VARIANT PARSING
     // ========================================================================
 
-    // --- STRUCT VARIANT { ... } ---
+    // Case: Struct Variant { ... }
+    (@parsing
+     vis:[$($v:tt)*] name:[$($n:tt)*]
+     enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     input: [ $variant:ident { $($fields:tt)* } $(, $($rest:tt)*)? ]
+    ) => {
+        $crate::setup_states!(@add_state
+            vis:[$($v)*] name:[$($n)*]
+            enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
+            shared_attrs:[$($sa)*] enum_only_attrs:[$($ea)*]
+            variant: [$variant]
+            struct_def: [ { $($fields)* } ]
+            next: [ $($($rest)*)? ]
+        );
+    };
 
-    // 1a. With Comma
-    (@parsing vis:[$($v:tt)*] name:[$($n:tt)*] enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     curr_e_attrs:[$($ea:tt)*] curr_s_attrs:[$($sa:tt)*]
-     input: [ $variant:ident { $($fields:tt)* } , $($rest:tt)* ]
+    // Case: Tuple Variant ( ... )
+    (@parsing
+     vis:[$($v:tt)*] name:[$($n:tt)*]
+     enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     input: [ $variant:ident ( $($fields:tt)* ) $(, $($rest:tt)*)? ]
+    ) => {
+        $crate::setup_states!(@add_state
+            vis:[$($v)*] name:[$($n)*]
+            enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
+            shared_attrs:[$($sa)*] enum_only_attrs:[$($ea)*]
+            variant: [$variant]
+            struct_def: [ ( $($fields)* ); ]
+            next: [ $($($rest)*)? ]
+        );
+    };
+
+    // Case: Unit Variant
+    (@parsing
+     vis:[$($v:tt)*] name:[$($n:tt)*]
+     enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     input: [ $variant:ident $(, $($rest:tt)*)? ]
+    ) => {
+        $crate::setup_states!(@add_state
+            vis:[$($v)*] name:[$($n)*]
+            enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
+            shared_attrs:[$($sa)*] enum_only_attrs:[$($ea)*]
+            variant: [$variant]
+            struct_def: [ ; ]
+            next: [ $($($rest)*)? ]
+        );
+    };
+
+    // ========================================================================
+    // 4. LOGIC CONSOLIDATION
+    // ========================================================================
+
+    (@add_state
+     vis:[$($v:tt)*] name:[$($n:tt)*]
+     enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     variant: [$variant:ident]
+     struct_def: [$($s_def:tt)*]
+     next: [$($rest:tt)*]
     ) => {
         $crate::pastey::paste! {
-            $crate::setup_states!(@parsing vis:[$($v)*] name:[$($n)*]
-                enum_out: [ $($eo)* $($ea)* $variant, ]
-                struct_out: [ $($so)* $($sa)* #[derive(bevy::ecs::component::Component, Clone)]
-                    pub struct [<$variant Entity>] { $($fields)* }
+            $crate::setup_states!(@parsing
+                vis:[$($v)*] name:[$($n)*]
+                // 1. Enum gets SHARED + ENUM_ONLY attributes (e.g. docs + #[default])
+                enum_out: [ $($eo)* $($sa)* $($ea)* $variant, ]
+
+                // 2. Struct gets SHARED attributes ONLY (e.g. docs)
+                // We purposefully exclude $($ea)* (#[default]) here to fix the error
+                struct_out: [ $($so)* #[derive(bevy::ecs::component::Component, Clone)]
+                    $($sa)* pub struct [<$variant Entity>] $($s_def)* ]
+
+                // 3. Cleanup system
+                cleanup_out: [ $($co)* .add_systems(
+                        bevy::prelude::OnExit(Self::$variant),
+                        $crate::systems::cleanup_system::<bevy::prelude::With<[<$variant Entity>]>>
+                    )
                 ]
-                cleanup_out: [ $($co)* .add_systems(bevy::prelude::OnExit(Self::$variant), $crate::systems::cleanup_system::<bevy::prelude::With<[<$variant Entity>]>>) ]
-                curr_e_attrs: [] curr_s_attrs: []
+
+                // Reset attribute buffers
+                shared_attrs: []
+                enum_only_attrs: []
                 input: [$($rest)*]
-            );
-        }
-    };
-
-    // 1b. No Comma (End)
-    (@parsing vis:[$($v:tt)*] name:[$($n:tt)*] enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     curr_e_attrs:[$($ea:tt)*] curr_s_attrs:[$($sa:tt)*]
-     input: [ $variant:ident { $($fields:tt)* } ]
-    ) => {
-        $crate::pastey::paste! {
-            $crate::setup_states!(@parsing vis:[$($v)*] name:[$($n)*]
-                enum_out: [ $($eo)* $($ea)* $variant, ]
-                struct_out: [ $($so)* $($sa)* #[derive(bevy::ecs::component::Component, Clone)]
-                    pub struct [<$variant Entity>] { $($fields)* }
-                ]
-                cleanup_out: [ $($co)* .add_systems(bevy::prelude::OnExit(Self::$variant), $crate::systems::cleanup_system::<bevy::prelude::With<[<$variant Entity>]>>) ]
-                curr_e_attrs: [] curr_s_attrs: []
-                input: []
-            );
-        }
-    };
-
-    // --- TUPLE VARIANT ( ... ) ---
-
-    // 2a. With Comma
-    (@parsing vis:[$($v:tt)*] name:[$($n:tt)*] enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     curr_e_attrs:[$($ea:tt)*] curr_s_attrs:[$($sa:tt)*]
-     input: [ $variant:ident ( $($fields:tt)* ) , $($rest:tt)* ]
-    ) => {
-        $crate::pastey::paste! {
-            $crate::setup_states!(@parsing vis:[$($v)*] name:[$($n)*]
-                enum_out: [ $($eo)* $($ea)* $variant, ]
-                struct_out: [ $($so)* $($sa)* #[derive(bevy::ecs::component::Component, Clone)]
-                    pub struct [<$variant Entity>] ( $($fields)* );
-                ]
-                cleanup_out: [ $($co)* .add_systems(bevy::prelude::OnExit(Self::$variant), $crate::systems::cleanup_system::<bevy::prelude::With<[<$variant Entity>]>>) ]
-                curr_e_attrs: [] curr_s_attrs: []
-                input: [$($rest)*]
-            );
-        }
-    };
-
-    // 2b. No Comma (End)
-    (@parsing vis:[$($v:tt)*] name:[$($n:tt)*] enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     curr_e_attrs:[$($ea:tt)*] curr_s_attrs:[$($sa:tt)*]
-     input: [ $variant:ident ( $($fields:tt)* ) ]
-    ) => {
-        $crate::pastey::paste! {
-            $crate::setup_states!(@parsing vis:[$($v)*] name:[$($n)*]
-                enum_out: [ $($eo)* $($ea)* $variant, ]
-                struct_out: [ $($so)* $($sa)* #[derive(bevy::ecs::component::Component, Clone)]
-                    pub struct [<$variant Entity>] ( $($fields)* );
-                ]
-                cleanup_out: [ $($co)* .add_systems(bevy::prelude::OnExit(Self::$variant), $crate::systems::cleanup_system::<bevy::prelude::With<[<$variant Entity>]>>) ]
-                curr_e_attrs: [] curr_s_attrs: []
-                input: []
-            );
-        }
-    };
-
-    // --- UNIT VARIANT ---
-
-    // 3a. With Comma
-    (@parsing vis:[$($v:tt)*] name:[$($n:tt)*] enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     curr_e_attrs:[$($ea:tt)*] curr_s_attrs:[$($sa:tt)*]
-     input: [ $variant:ident , $($rest:tt)* ]
-    ) => {
-        $crate::pastey::paste! {
-            $crate::setup_states!(@parsing vis:[$($v)*] name:[$($n)*]
-                enum_out: [ $($eo)* $($ea)* $variant, ]
-                struct_out: [ $($so)* $($sa)* #[derive(bevy::ecs::component::Component, Clone)]
-                    pub struct [<$variant Entity>];
-                ]
-                cleanup_out: [ $($co)* .add_systems(bevy::prelude::OnExit(Self::$variant), $crate::systems::cleanup_system::<bevy::prelude::With<[<$variant Entity>]>>) ]
-                curr_e_attrs: [] curr_s_attrs: []
-                input: [$($rest)*]
-            );
-        }
-    };
-
-    // 3b. No Comma (End)
-    (@parsing vis:[$($v:tt)*] name:[$($n:tt)*] enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     curr_e_attrs:[$($ea:tt)*] curr_s_attrs:[$($sa:tt)*]
-     input: [ $variant:ident ]
-    ) => {
-        $crate::pastey::paste! {
-            $crate::setup_states!(@parsing vis:[$($v)*] name:[$($n)*]
-                enum_out: [ $($eo)* $($ea)* $variant, ]
-                struct_out: [ $($so)* $($sa)* #[derive(bevy::ecs::component::Component, Clone)]
-                    pub struct [<$variant Entity>];
-                ]
-                cleanup_out: [ $($co)* .add_systems(bevy::prelude::OnExit(Self::$variant), $crate::systems::cleanup_system::<bevy::prelude::With<[<$variant Entity>]>>) ]
-                curr_e_attrs: [] curr_s_attrs: []
-                input: []
             );
         }
     };
 
     // ========================================================================
-    // 4. OUTPUT GENERATION
+    // 5. OUTPUT GENERATION
     // ========================================================================
-    (@parsing vis:[$($v:tt)*] name:[$($n:tt)*] enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     curr_e_attrs:[$($ea:tt)*] curr_s_attrs:[$($sa:tt)*]
+    (@parsing
+     vis:[$($v:tt)*] name:[$($n:tt)*]
+     enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
+     shared_attrs:[] enum_only_attrs:[]
      input: []
     ) => {
+        // We must derive Default here for #[default] to work on the variants
         #[derive(Debug, Clone, Eq, PartialEq, Hash, Default, bevy::state::state::States)]
-        $($v)* enum $($n)* { // <--- Fixed: Used $($n)* instead of $name
+        $($v)* enum $($n)* {
             $($eo)*
         }
 
         $($so)*
 
-        impl $($n)* { // <--- Fixed: Used $($n)* instead of $name
+        impl $($n)* {
             pub fn hook_cleanup(app: &mut bevy::app::App) {
                 app $($co)* ;
             }
         }
 
         $crate::pastey::paste! {
-            pub struct [< $($n)* CleanupPlugin >]; // <--- Fixed: Used $($n)*
+            pub struct [< $($n)* CleanupPlugin >];
             impl bevy::app::Plugin for [< $($n)* CleanupPlugin >] {
                 fn build(&self, app: &mut bevy::app::App) {
                     $($n)* ::hook_cleanup(app);
@@ -253,3 +241,4 @@ macro_rules! setup_states {
         }
     };
 }
+

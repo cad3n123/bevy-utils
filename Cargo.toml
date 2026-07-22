@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = "0.18"
+bevy = { version = "0.19", default-features = false, features = ["2d", "ui"] }
 pastey = "0.2"
 
 [profile.release]
@@ -25,3 +25,6 @@ rustc-wrapper = "sccache"
 
 [features]
 debug = []
+
+[lints.clippy]
+needless_pass_by_value = "allow"

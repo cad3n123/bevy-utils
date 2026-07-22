@@ -74,6 +74,7 @@ macro_rules! setup_states {
             // Attribute Buffers
             shared_attrs: []     // Goes to Enum AND Struct (e.g. docs, cfg)
             enum_only_attrs: []  // Goes to Enum ONLY (e.g. #[default])
+            struct_only_attrs: [] // Goes to Struct ONLY (e.g. #[derive(...)])
             // Input Stream
             input: [$($input)*]
         );
@@ -83,18 +84,36 @@ macro_rules! setup_states {
     // 2. ATTRIBUTE MUNCHING
     // ========================================================================
 
+    // Case: Catch #[derive(...)] -> Save to struct_only_attrs
+    (@parsing
+     vis:[$($v:tt)*] name:[$($n:tt)*]
+     enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*] struct_only_attrs:[$($soa:tt)*]
+     input: [ #[derive($($traits:tt)*)] $($rest:tt)* ]
+    ) => {
+        $crate::setup_states!(@parsing
+            vis:[$($v)*] name:[$($n)*]
+            enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
+            shared_attrs:[$($sa)*]
+            enum_only_attrs:[$($ea)*]
+            struct_only_attrs:[$($soa)* #[derive($($traits)*)]]
+            input: [$($rest)*]
+        );
+    };
+
     // Case: Catch #[default] -> Save to enum_only_attrs
     (@parsing
      vis:[$($v:tt)*] name:[$($n:tt)*]
      enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*] struct_only_attrs:[$($soa:tt)*]
      input: [ #[default] $($rest:tt)* ]
     ) => {
         $crate::setup_states!(@parsing
             vis:[$($v)*] name:[$($n)*]
             enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
             shared_attrs:[$($sa)*]
-            enum_only_attrs:[$($ea)* #[default]] // <--- Only added here
+            enum_only_attrs:[$($ea)* #[default]]
+            struct_only_attrs:[$($soa)*]
             input: [$($rest)*]
         );
     };
@@ -103,14 +122,15 @@ macro_rules! setup_states {
     (@parsing
      vis:[$($v:tt)*] name:[$($n:tt)*]
      enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*] struct_only_attrs:[$($soa:tt)*]
      input: [ #[$meta:meta] $($rest:tt)* ]
     ) => {
         $crate::setup_states!(@parsing
             vis:[$($v)*] name:[$($n)*]
             enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
-            shared_attrs:[$($sa)* #[$meta]] // <--- Added here
+            shared_attrs:[$($sa)* #[$meta]]
             enum_only_attrs:[$($ea)*]
+            struct_only_attrs:[$($soa)*]
             input: [$($rest)*]
         );
     };
@@ -123,13 +143,13 @@ macro_rules! setup_states {
     (@parsing
      vis:[$($v:tt)*] name:[$($n:tt)*]
      enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*] struct_only_attrs:[$($soa:tt)*]
      input: [ $variant:ident { $($fields:tt)* } $(, $($rest:tt)*)? ]
     ) => {
         $crate::setup_states!(@add_state
             vis:[$($v)*] name:[$($n)*]
             enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
-            shared_attrs:[$($sa)*] enum_only_attrs:[$($ea)*]
+            shared_attrs:[$($sa)*] enum_only_attrs:[$($ea)*] struct_only_attrs:[$($soa)*]
             variant: [$variant]
             struct_def: [ { $($fields)* } ]
             next: [ $($($rest)*)? ]
@@ -140,13 +160,13 @@ macro_rules! setup_states {
     (@parsing
      vis:[$($v:tt)*] name:[$($n:tt)*]
      enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*] struct_only_attrs:[$($soa:tt)*]
      input: [ $variant:ident ( $($fields:tt)* ) $(, $($rest:tt)*)? ]
     ) => {
         $crate::setup_states!(@add_state
             vis:[$($v)*] name:[$($n)*]
             enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
-            shared_attrs:[$($sa)*] enum_only_attrs:[$($ea)*]
+            shared_attrs:[$($sa)*] enum_only_attrs:[$($ea)*] struct_only_attrs:[$($soa)*]
             variant: [$variant]
             struct_def: [ ( $($fields)* ); ]
             next: [ $($($rest)*)? ]
@@ -157,13 +177,13 @@ macro_rules! setup_states {
     (@parsing
      vis:[$($v:tt)*] name:[$($n:tt)*]
      enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*] struct_only_attrs:[$($soa:tt)*]
      input: [ $variant:ident $(, $($rest:tt)*)? ]
     ) => {
         $crate::setup_states!(@add_state
             vis:[$($v)*] name:[$($n)*]
             enum_out:[$($eo)*] struct_out:[$($so)*] cleanup_out:[$($co)*]
-            shared_attrs:[$($sa)*] enum_only_attrs:[$($ea)*]
+            shared_attrs:[$($sa)*] enum_only_attrs:[$($ea)*] struct_only_attrs:[$($soa)*]
             variant: [$variant]
             struct_def: [ ; ]
             next: [ $($($rest)*)? ]
@@ -177,7 +197,7 @@ macro_rules! setup_states {
     (@add_state
      vis:[$($v:tt)*] name:[$($n:tt)*]
      enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*]
+     shared_attrs:[$($sa:tt)*] enum_only_attrs:[$($ea:tt)*] struct_only_attrs:[$($soa:tt)*]
      variant: [$variant:ident]
      struct_def: [$($s_def:tt)*]
      next: [$($rest:tt)*]
@@ -188,10 +208,10 @@ macro_rules! setup_states {
                 // 1. Enum gets SHARED + ENUM_ONLY attributes (e.g. docs + #[default])
                 enum_out: [ $($eo)* $($sa)* $($ea)* $variant, ]
 
-                // 2. Struct gets SHARED attributes ONLY (e.g. docs)
+                // 2. Struct gets SHARED + STRUCT_ONLY attributes
                 // We purposefully exclude $($ea)* (#[default]) here to fix the error
                 struct_out: [ $($so)* #[derive(bevy::ecs::component::Component, Clone)]
-                    $($sa)* pub struct [<$variant Entity>] $($s_def)* ]
+                    $($sa)* $($soa)* pub struct [<$variant Entity>] $($s_def)* ]
 
                 // 3. Cleanup system
                 cleanup_out: [ $($co)* .add_systems(
@@ -203,6 +223,7 @@ macro_rules! setup_states {
                 // Reset attribute buffers
                 shared_attrs: []
                 enum_only_attrs: []
+                struct_only_attrs: []
                 input: [$($rest)*]
             );
         }
@@ -214,7 +235,7 @@ macro_rules! setup_states {
     (@parsing
      vis:[$($v:tt)*] name:[$($n:tt)*]
      enum_out:[$($eo:tt)*] struct_out:[$($so:tt)*] cleanup_out:[$($co:tt)*]
-     shared_attrs:[] enum_only_attrs:[]
+     shared_attrs:[] enum_only_attrs:[] struct_only_attrs:[]
      input: []
     ) => {
         // We must derive Default here for #[default] to work on the variants
@@ -241,4 +262,3 @@ macro_rules! setup_states {
         }
     };
 }
-
